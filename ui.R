@@ -1,29 +1,10 @@
 #
-# This is the user-interface definition of a Shiny web application. You can
-# run the application by clicking 'Run App' above.
+# BART - user interface.
 #
-# Find out more about building applications with Shiny here:
-# 
-#    http://shiny.rstudio.com/
+# Packages and options are set up in global.R; see install.R to install them.
 #
 
-if(!require("shiny")) {
-  install.packages('shiny')
-  library(shiny)
-}
-if(!require("rhandsontable")) {
-  #biocLite("rhandsontable")
-  BiocManager::install("rhandsontable")  
-  suppressPackageStartupMessages(library(rhandsontable))
-}
-if(!require("plotly")) {
-  install.packages('plotly')
-  library(plotly)
-}
-options(shiny.maxRequestSize = 100*1024^2)
-shinyUI(fluidPage(
-  # Application title
-  options(shiny.maxRequestSize = 100*1024^2),
+fluidPage(
   titlePanel(div("BART - Bioinformatics Array Research Tool", img(src="bart.jpg", height = 100, width = 80)), windowTitle = "BART - Bioinformatics Array R Tool"),
   
   sidebarLayout(
@@ -125,10 +106,10 @@ shinyUI(fluidPage(
                  uiOutput("species"),
                  h4("Up regulated KEGG pathways:"),
                  DT::dataTableOutput("KEGGpathwaysUp"),
-                 downloadButton('downloadkegg_greater', 'Download Full Results'),
+                 uiOutput("downloadGageUp"),
                  h4("Down regulated KEGG pathways:"),
                  DT::dataTableOutput("KEGGpathwaysDown"),
-                 downloadButton('downloadkegg_less', 'Download Full Results'))#,
+                 uiOutput("downloadGageDown"))#,
        # tabPanel("Pathway Analysis (WebGestalt)",
       #           uiOutput("species2"),
       #           h4("Significantly Over-Represented KEGG Pathways"),
@@ -139,4 +120,4 @@ shinyUI(fluidPage(
       
       )
   )
-)))
+))
