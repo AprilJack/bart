@@ -1,0 +1,21 @@
+# R session files
+.RData
+.Rhistory
+.Rproj.user/
+.Ruserdata
+
+# Output written to the app folder by older BART versions
+# (current versions write to a per-session temporary folder)
+*_volcanoplot.html
+*_volcanoplot_files/
+PCA.html
+Project_*/
+CEL_*/
+GSE*/
+phenodata.txt
+filenames.txt
+webgest*.txt
+www/*.png
+
+# OS files
+.DS_Store
