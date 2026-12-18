@@ -327,6 +327,7 @@ function(input, output, session) {
     v$useMatrix <- FALSE
     celfiles <- NULL
     celFiles <- NULL
+    affy_eSet <- NULL
 
     if (identical(input$useCEL, "Expres_table")) {
       v$useMatrix <- TRUE
@@ -336,13 +337,17 @@ function(input, output, session) {
       # but simpleaffy is no longer in Bioconductor). Gene/exon ST arrays
       # fail here and are read with oligo below.
       celfiles = tryCatch({
-        affy::ReadAffy(
+        raw <- affy::ReadAffy(
           filenames = v$ptable$FileName,
           sampleNames = v$ptable$Name,
           phenoData = Biobase::AnnotatedDataFrame(
             data.frame(Target = v$ptable$Target, row.names = v$ptable$Name)
           )
         )
+        # ReadAffy also accepts gene/exon ST arrays and only fails at
+        # normalization, so run rma here: if anything fails, use oligo.
+        affy_eSet <- affy::rma(raw)
+        raw
       },
       warning = function(w) {
         cat(file = stderr(), "Trying Oligo package \n")
@@ -358,7 +363,7 @@ function(input, output, session) {
     if (useOligo) {
       if (v$useMatrix == FALSE) {
         celFiles = tryCatch({
-          oligo::list.celfiles(v$exitDir, full.names = TRUE)
+          oligoClasses::list.celfiles(v$exitDir, full.names = TRUE)
         },
         warning = function(w) {
           
@@ -406,16 +411,7 @@ function(input, output, session) {
     }
     if (!useOligo && !v$useMatrix) {
       cat("\n Using affy package \n")
-      eSet = tryCatch({
-        affy::rma(celfiles)
-      },
-      error = function(e) {
-        cat(file = stderr(),
-            "Problems encountered in affy rma normalization")
-      },
-      finally = {
-        
-      })
+      eSet <- affy_eSet
       if (is.null(eSet)) {
         cat(file = stderr(), "Using GSE matrix 2\n")
         v$no_supp <- TRUE

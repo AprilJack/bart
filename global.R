@@ -9,7 +9,7 @@
 #
 #   Rscript install.R
 #
-# Targets R >= 4.6.0 with Bioconductor 3.23.
+# Targets R >= 4.6.0 with the matching Bioconductor release (3.23 or 3.24).
 #
 
 if (getRversion() < "4.6.0") {
@@ -38,6 +38,7 @@ bart_packages <- c(
 bart_namespaces <- c(
   "affy",          # ReadAffy / rma for 3' IVT arrays (replaces simpleaffy)
   "AnnotationDbi", # mapIds
+  "oligoClasses",  # list.celfiles (installed with oligo)
   "htmlwidgets",   # saveWidget
   "R.utils"        # gunzip
 )

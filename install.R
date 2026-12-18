@@ -1,12 +1,12 @@
 #
-# Install every package BART needs, for R 4.6.0 / Bioconductor 3.23.
+# Install every package BART needs, for R 4.6.x and its Bioconductor release.
 #
 # Run once, as a user who can write to the R library:
 #
 #   Rscript install.R
 #
 # BiocManager picks the Bioconductor release that matches your R version
-# (Bioconductor 3.23 for R 4.6).
+# (3.23 or 3.24 for R 4.6; tested with R 4.6.0 and Bioconductor 3.24).
 #
 
 if (getRversion() < "4.6.0") {
