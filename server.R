@@ -1,120 +1,42 @@
 #
-# This is the server logic of a Shiny web application. You can run the 
-# application by clicking 'Run App' above.
+# BART - server logic.
 #
-# Find out more about building applications with Shiny here:
-# 
-#    http://shiny.rstudio.com/
+# Packages and options are set up in global.R; see install.R to install them.
 #
-if(!require("shiny")) {
-  install.packages('shiny', dependencies = TRUE)
-  library(shiny)
-}
-if(!require("BiocManager")) {
-  install.packages('BiocManager', dependencies = TRUE)
-  library(BiocManager)
-}
-if(!require("DT")) {
-  install.packages('DT', dependencies = TRUE)
-  library(DT)
-}
-if(!require("GEOquery")) {
-  #source("https://bioconductor.org/biocLite.R")
-  #biocLite("GEOquery")
-  BiocManager::install("GEOquery")
-  library(GEOquery)
-}
-if(!require("oligo")) {
-  #source("https://bioconductor.org/biocLite.R")
-  #biocLite("oligo") 
-  BiocManager::install("oligo")  
-  library(oligo)
-}
-if(!require("simpleaffy")) {
-  #source("https://bioconductor.org/biocLite.R")
-  #biocLite("simpleaffy")
-  BiocManager::install("simpleaffy")
-  suppressPackageStartupMessages(library(simpleaffy))
-}
-if(!require("limma")) {
-  #source("https://bioconductor.org/biocLite.R")
-  #biocLite("limma")
-  suppressPackageStartupMessages(library(limma))
-}
-if(!require("rhandsontable")) {
-  install.packages("rhandsontable", dependencies = TRUE)
-  library(rhandsontable)
-}
-if(!require("gplots")) {
-  install.packages('gplots', dependencies = TRUE)
-  library(gplots)
-}
-if(!require("ggfortify")) {
-  install.packages('ggfortify', dependencies = TRUE)
-  library(ggfortify)
-}
-if(!require("ggplot2")) {
-  install.packages('ggplot2', dependencies = TRUE)
-  library(ggplot2)
-}
-if(!require("plotly")) {
-  install.packages('plotly', dependencies = TRUE)
-  library(plotly)
-}
-if(!require("RColorBrewer")) {
-  install.packages('RColorBrewer', dependencies = TRUE)
-  library(RColorBrewer)
-}
-if(!require("gage")) {
-  #source("https://bioconductor.org/biocLite.R")
-  #biocLite("gage")
-  BiocManager::install("gage")  
-  library(gage)
-}
-if(!require("gageData")) {
-  #source("https://bioconductor.org/biocLite.R")
-  #biocLite("gageData")
-  BiocManager::install("gageData")
-  library(gageData)
-}
-if(!require("WebGestaltR")) {
-  install.packages('WebGestaltR', dependencies = TRUE)
-  library(WebGestaltR)
-}
-if(!require("calibrate")) {
-  install.packages('calibrate', dependencies = TRUE)
-  library(calibrate)
-}
-options(shiny.reactlog = TRUE)
-options(shiny.maxRequestSize = 100*1024^2)
-options(shiny.error = browser)
 
+function(input, output, session) {
+  # Every session gets its own working folder, so concurrent users never
+  # read or delete each other's files. It is removed when the session ends.
+  workdir <- tempfile("bart_session_")
+  dir.create(workdir)
+  wd <- function(...) file.path(workdir, ...)
+  # Files in workdir (heatmaps, WebGestalt images) are served to the browser
+  # under this URL prefix.
+  res_prefix <- basename(workdir)
+  addResourcePath(res_prefix, workdir)
+  www_url <- function(...) paste(res_prefix, ..., sep = "/")
+  session$onSessionEnded(function() {
+    removeResourcePath(res_prefix)
+    unlink(workdir, recursive = TRUE)
+  })
 
-TestFile <-
-  read.table("normalized_expression.txt",
-             sep = '\t',
-             header = T)  
+  # WebGestaltR names its output folder after the project name with "-" and
+  # "." replaced by "_".
+  wg_name <- function(x) gsub("[.]", "_", gsub("-", "_", x))
+  wg_file <- function(prefix, comparison, ext) {
+    n <- wg_name(comparison)
+    wd(paste0("Project_", n), paste0(prefix, "_", n, ext))
+  }
 
-shinyServer(function(input, output, session) {
-  options(session.maxRequestSize = 100*1024^2)
-  system("rm -r GSE*")
-  system("rm -r CEL*")
-  system("rm -r Project*")
-  system("rm -r ./www/*.png")
-  system("rm ./phenodata.txt")
-  system("rm *.html")
-  system("rm -r *volcanoplot_files")
-  
-  
+  # Position in v$diffList of the table for the selected comparison.
+  # v$diffList alternates table, name, table, name, ...
+  comparisonIndex <- function() {
+    match(input$comparison, v$diffList[c(FALSE, TRUE)]) * 2
+  }
+
   v <- reactiveValues(data = NULL)
   v$SysInfo <- "Initializing"
-  options(shiny.maxRequestSize = 9 * 1024 ^ 2)
-  s <- sessionInfo()
-  output$selected_var <- renderText({ 
-    s$otherPkgs$GEOquery$Version
-  })
-  # s <- sessionInfo()
-  
+
   #Functions for analyses
   
   #downloads series matrix from GSE using GEOquery and determines if it is a cross-platform study
@@ -204,15 +126,11 @@ shinyServer(function(input, output, session) {
       stop("Not enough samples in dataset", call. = FALSE)
     }
     fvarLabels(gse[[idx]]) <- make.names(fvarLabels(gse[[idx]]))
-    v$geoFile <-
-      paste("./", geoID, sep = "") #folder with TAR file and filelist
-    geoFile <- v$geoFile
-    results <- ""
-    exitDir <-
-      paste("CEL_", geoID, sep = "") #folder with phenodata & untarred files
+    v$geoFile <- wd(geoID) #folder with TAR file and filelist
+    exitDir <- wd(paste0("CEL_", geoID)) #folder with untarred files
     supp = NULL
     supp = tryCatch({
-      (getGEOSuppFiles(geoID))
+      getGEOSuppFiles(geoID, baseDir = workdir)
     },
     error = function(e) {
     },
@@ -229,68 +147,32 @@ shinyServer(function(input, output, session) {
       filenames <- sampleNames(gse[[idx]])
     } else {
       if (!file.exists(exitDir)) {
-        string <- paste(geoID, "/", geoID, "_RAW.tar", sep = "")
-        untar(string, exdir = exitDir)
-        cels <- list.files(exitDir, pattern = "[CEL.gz]")
-        sap <- sapply(paste(exitDir, cels, sep = "/"), gunzip)
-      }
-      setwd(exitDir)
-      setwd("..")
-    }
-    
-    if (cross) {
-      rows <- rownames(phenodata)
-      for (i in 1:length(rows)) {
-        cat("row", i)
-        filenam = paste(rows[i], ".CEL", sep = "")  # maybe change this later to supplementary_file name
-        if (i == 1) {
-          p <-
-            paste("ls ", exitDir, "/", filenam,  "> filenames.txt", sep = "")
-        } else {
-          p <-
-            paste("ls ", exitDir, "/", filenam,  ">> filenames.txt", sep = "")
+        untar(file.path(v$geoFile, paste0(geoID, "_RAW.tar")), exdir = exitDir)
+        cels <- list.files(exitDir, pattern = "\\.CEL\\.gz$",
+                           ignore.case = TRUE, full.names = TRUE)
+        for (cel in cels) {
+          R.utils::gunzip(cel, overwrite = TRUE)
         }
-        system(p)
       }
-      filenames = tryCatch({
-        read.table("filenames.txt")
-      },
-      error = function(e) {
-        message <-
-          paste("Supplemental files not found, using GSE matrix instead")
-        cat(message)
-      },
-      warning = function(w) {
-        message <-
-          paste("Supplemental files not found, using GSE matrix instead")
-        cat(message)
-      },
-      finally = {
-      })
+    }
+
+    if (cross) {
+      # maybe change this later to supplementary_file name
+      cel_paths <- file.path(exitDir, paste0(rownames(phenodata), ".CEL"))
+      cel_paths <- cel_paths[file.exists(cel_paths)]
     } else {
-      p <- paste("ls ", exitDir, "/*.CEL > filenames.txt", sep = "")
-      system(p)
-      filenames = tryCatch({
-        read.table("filenames.txt")
-      },
-      error = function(e) {
-        message <-
-          paste("Supplemental files not found, using GSE matrix instead")
-        cat(message)
-      },
-      warning = function(w) {
-        message <-
-          paste("Supplemental files not found, using GSE matrix instead")
-        cat(message)
-      },
-      finally = {
-      })
+      cel_paths <- list.files(exitDir, pattern = "\\.CEL$", full.names = TRUE)
+    }
+    if (length(cel_paths) > 0) {
+      filenames <- data.frame(V1 = cel_paths)
+    } else {
+      cat("Supplemental files not found, using GSE matrix instead")
+      filenames <- NULL
     }
     if (is.null(filenames)) {
       v$no_supp <- TRUE
       filenames <- sampleNames(gse[[idx]])
     }
-    groupFile <- paste(exitDir, "/phenodata.txt", sep = "")
     filenames <- as.data.frame(filenames)
     for (i in 1:ncol(phenodata)) {
       name <- paste(colnames(phenodata[i]))
@@ -384,17 +266,12 @@ shinyServer(function(input, output, session) {
           # newpdata[j, i] <-
           #    as.character(strsplit(paste(pdata[j, i]), ":")[[1]][2])
           cont <- as.character(strsplit(paste(pdata[j, i]), ":")[[1]])
-          cat("*********************\n")
-          cat(cont, "\n")
-          cat(cont[length(cont)], "\n")
-          if(length(cont)==0) {
-            cont <- "empty"
-          }
+          # keep the text after the last ":" (or "empty" if there is none)
+          cont <- if (length(cont) == 0) NA_character_ else cont[length(cont)]
           if (is.na(cont)) {
-            cat("IS NA")
             cont <- "empty"
           }
-          newpdata[j, i] <- cont[length(cont)]
+          newpdata[j, i] <- cont
         }
       }
     }
@@ -430,64 +307,58 @@ shinyServer(function(input, output, session) {
   
   #performs normalization
   #Uses v$exitDir, v$pdata, v$filenames
-  #Makes phenodata.txt, v$eSet
+  #Makes v$ptable, v$eSet
   normalizedExpression <- reactive({
     if (is.null(v$exitDir) ||
         is.null(v$pdata) || is.null(v$filenames)) {
       return(NULL)
     }
     cat("\n", v$exitDir)
-    sink("./phenodata.txt")
-    cat("Name", "FileName", "Target", sep = "\t")
-    cat("\n", sep = "")
-    for (i in 1:(nrow(v$pdata))) {
-      c1 <- paste(v$filenames[[i, 1]])
-      c2 <- paste(v$filenames[[i, 1]])
-      c3 <- ""
-      for (j in 1:ncol(v$pdata)) {
-        g <- v$pdata[i, j]
-        if (j == 1) {
-          g <- gsub(" ", "", g)
-          c3 <- paste(c3, g, sep = "")
-        }
-        else {
-          g <- gsub(" ", "", g)
-          c3 <- paste(c3, g, sep = "_")
-        }
-      }
-      c3 <- make.names(c3)
-      cat(c1, c2, c3, sep = "\t")
-      cat("\n", sep = "")
-    }
-    sink()
+    # Sample sheet: one row per sample with its CEL file and group ("Target"),
+    # the group being the chosen phenodata columns joined with "_".
+    sample_files <- as.character(v$filenames[seq_len(nrow(v$pdata)), 1])
+    targets <- vapply(seq_len(nrow(v$pdata)), function(i) {
+      make.names(paste(gsub(" ", "", as.character(unlist(v$pdata[i, ]))),
+                       collapse = "_"))
+    }, character(1))
+    v$ptable <- data.frame(Name = basename(sample_files),
+                           FileName = sample_files,
+                           Target = targets)
     v$useMatrix <- FALSE
-    
-    if (input$useCEL == "Expres_table") {
+    celfiles <- NULL
+    celFiles <- NULL
+
+    if (identical(input$useCEL, "Expres_table")) {
       v$useMatrix <- TRUE
-      celfiles <- NULL
-      celFiles <- NULL
     }
-    desc <- "phenodata.txt"
     if (v$useMatrix == FALSE) {
+      # 3' IVT arrays: read with affy (simpleaffy::read.affy did the same,
+      # but simpleaffy is no longer in Bioconductor). Gene/exon ST arrays
+      # fail here and are read with oligo below.
       celfiles = tryCatch({
-        read.affy(covdesc = desc, path = ".")
+        affy::ReadAffy(
+          filenames = v$ptable$FileName,
+          sampleNames = v$ptable$Name,
+          phenoData = Biobase::AnnotatedDataFrame(
+            data.frame(Target = v$ptable$Target, row.names = v$ptable$Name)
+          )
+        )
       },
       warning = function(w) {
         cat(file = stderr(), "Trying Oligo package \n")
+        NULL
       },
       error = function(e) {
         cat(file = stderr(), "Trying Oligo package \n")
-      },
-      finally = {
-        
+        NULL
       })
     }
-    
+
     useOligo <- is.null(celfiles)
     if (useOligo) {
       if (v$useMatrix == FALSE) {
         celFiles = tryCatch({
-          list.celfiles(v$exitDir, full.names = TRUE)
+          oligo::list.celfiles(v$exitDir, full.names = TRUE)
         },
         warning = function(w) {
           
@@ -499,13 +370,13 @@ shinyServer(function(input, output, session) {
           
         })
       }
-      if (!is.null(celFiles) && !isEmpty(celFiles)) {
-        celfiles <- read.celfiles(celFiles)
+      if (length(celFiles) > 0) {
+        celfiles <- oligo::read.celfiles(celFiles)
         eSet <- oligo::rma(celfiles)
       } else {
         #no supplementary CEL files found, so using user supplied expression values
         cat(file = stderr(), "Using GSE matrix 1\n")
-        if(input$useCEL == "CEL") {
+        if (identical(input$useCEL, "CEL")) {
           showModal(modalDialog(title = "CEL file analysis failed", "Supplementary CEL files were not found or not downloaded correctly. Using expression table for analysis"))
         }
         v$useMatrix <- TRUE
@@ -517,7 +388,7 @@ shinyServer(function(input, output, session) {
         LogC <- (qx[5] > 100) ||
           (qx[6] - qx[1] > 50 && qx[2] > 0) ||
           (qx[2] > 0 && qx[2] < 1 && qx[4] > 1 && qx[4] < 2)
-        if (LogC) {
+        if (isTRUE(LogC)) {
           ex[which(ex <= 0)] <- NaN
           exprs(v$gse[[v$idx]]) <- log2(ex)
           # exprs(v$gse[[v$idx]]) <- normalizeBetweenArrays(exprs(v$gse[[v$idx]]))
@@ -566,7 +437,7 @@ shinyServer(function(input, output, session) {
         LogC <- (qx[5] > 100) ||
           (qx[6] - qx[1] > 50 && qx[2] > 0) ||
           (qx[2] > 0 && qx[2] < 1 && qx[4] > 1 && qx[4] < 2)
-        if (LogC) {
+        if (isTRUE(LogC)) {
           ex[which(ex <= 0)] <- NaN
           exprs(v$gse[[v$idx]]) <- log2(ex)
           cat("Log 2 transformation applied to data \n")
@@ -586,7 +457,6 @@ shinyServer(function(input, output, session) {
     }
     v$eSet <- eSet
     v$exprs <- exprs(eSet)
-    v$ptable <- read.table("./phenodata.txt", header = T)
     v$samples <- make.names(v$ptable$Target)
     v$samples <- as.factor(v$samples)
     batch <- factor(v$batch)
@@ -712,13 +582,13 @@ shinyServer(function(input, output, session) {
       rem = c(which(!(
         rownames(tT) %in% rownames(geneinfo)
       )))
-      if (!isEmpty(rem)) {
+      if (length(rem) > 0) {
         tT = tT[-rem, ]
       }
       rem2 = c(which(!(
         rownames(geneinfo) %in% rownames(tT)
       )))
-      if (!isEmpty(rem2)) {
+      if (length(rem2) > 0) {
         geneinfo = geneinfo[-rem2, ]
       }
       st = tT[order(rownames(tT)), ]
@@ -752,7 +622,7 @@ shinyServer(function(input, output, session) {
       rem3 = c(which(!(
         rownames(normExp) %in% rownames(geneinfo)
       )))
-      if (!isEmpty(rem3)) {
+      if (length(rem3) > 0) {
         normExp = normExp[-rem3, ]
       }
       SYMBOL <- as.data.frame(paste(geneinfo$Gene.symbol))
@@ -772,6 +642,11 @@ shinyServer(function(input, output, session) {
       curr_organism <- input$org
     }
     if (is.null(v$organism) || is.null(input$comparison)) {
+      return(NULL)
+    }
+    if (!has_webgestalt) {
+      showModal(modalDialog(title = "WebGestalt analysis is not available",
+                            "The WebGestaltR package is not installed on this server."))
       return(NULL)
     }
     if (is.null(v$currDiffList) || nrow(v$currDiffList) <= 1 ) {
@@ -800,22 +675,18 @@ shinyServer(function(input, output, session) {
       cat("sig_gene ",nrow(sig_genes) )
       
     }
-    write.table(sig_genes, file = "webgest1.txt", quote = F, row.names = F, col.names = F)
     sig_genes[which((sig_genes == ''))] = paste0(as.character('NA'))
     sig_genes = sapply(strsplit(as.character(sig_genes), "///"), "[[", 1)
-    write.table(sig_genes, file = "webgest.txt", quote = F, row.names = F, col.names = F)
     
-    if(curr_organism %in% listOrganism()) {
+    if(curr_organism %in% WebGestaltR::listOrganism()) {
       org = curr_organism
-      paste(as.vector(sig_genes))
-      v$enrichResult<-WebGestaltR(enrichMethod="ORA",organism=org,
+      # Results go to <workdir>/Project_<comparison>/ (see wg_file()).
+      v$enrichResult<-WebGestaltR::WebGestaltR(enrichMethod="ORA",organism=org,
                                   enrichDatabase="pathway_KEGG",interestGene = as.vector(sig_genes),
-                                  interestGeneType=IDtype, referenceSet = "genome_protein-coding", outputDirectory = getwd(), projectName = input$comparison)
+                                  interestGeneType=IDtype, referenceSet = "genome_protein-coding", outputDirectory = workdir, projectName = input$comparison)
       if(length(v$enrichResult) <= 1) {
         showModal(modalDialog(title = "KEGG pathway analysis failed", "Likely not enough significantly differentially expressed genes for this comparison, or the gene symbols are incorrect. Try adjusting the adj p value cutoff or try a different differential expression list."))
       }
-      cat((paste("mv ./Project_",gsub("[.]", "_", gsub("-","_",input$comparison)),"/goslim_summary_",gsub("[.]", "_", gsub("-","_",input$comparison)),".png", " ./www/goslim_summary_",gsub("[.]", "_", gsub("-","_",input$comparison)),".png",sep = "")))
-      system(paste("mv ./Project_",gsub("[.]", "_", gsub("-","_",input$comparison)),"/goslim_summary_",gsub("[.]", "_", gsub("-","_",input$comparison)),".png", " ./www/goslim_summary_",gsub("[.]", "_", gsub("-","_",input$comparison)),".png",sep = ""))
     }
     else {
       cat("Organism not available")
@@ -843,40 +714,18 @@ shinyServer(function(input, output, session) {
     foldchanges <- mapply(foldchanges, FUN = as.numeric)
     if ("Gene.symbol" %in% colnames(tT) &&
         !("Entrez.ID" %in% colnames(tT))) {
-      if (v$organism == "Homo Sapiens" || v$organism == "Homo sapiens") {
-        library(org.Hs.eg.db)
-        tT$Entrez.ID = mapIds(
-          org.Hs.eg.db,
-          keys = tT$Gene.symbol,
-          column = "ENTREZID",
-          keytype = "SYMBOL",
-          multiVals = "first"
-        )
-      }
-      if (v$organism == "Mus Muculus") {
-        library(org.Mm.eg.db)
-        tT$Entrez.ID = mapIds(
-          org.Mm.eg.db,
-          keys = tT$Gene.symbol,
-          column = "ENTREZID",
-          keytype = "SYMBOL",
-          multiVals = "first"
-        )
-      }
-      if (v$organism == "Rattus norvegicus") {
-        library(org.Rn.eg.db)
-        tT$Entrez.ID = mapIds(
-          org.Rn.eg.db,
-          keys = tT$Gene.symbol,
-          column = "ENTREZID",
-          keytype = "SYMBOL",
-          multiVals = "first"
-        )
-      }
-      if (v$organism == "Saccharomyces cerevisiae") {
-        library(org.Sc.sgd.db)
-        tT$Entrez.ID = mapIds(
-          org.Sc.sgd.db,
+      # gene symbol -> Entrez ID annotation package for each supported species
+      org_db <- switch(
+        tolower(paste(v$organism)),
+        "homo sapiens" = "org.Hs.eg.db",
+        "mus musculus" = "org.Mm.eg.db",
+        "rattus norvegicus" = "org.Rn.eg.db",
+        "saccharomyces cerevisiae" = "org.Sc.sgd.db",
+        NULL
+      )
+      if (!is.null(org_db) && requireNamespace(org_db, quietly = TRUE)) {
+        tT$Entrez.ID = AnnotationDbi::mapIds(
+          getExportedValue(org_db, org_db),
           keys = tT$Gene.symbol,
           column = "ENTREZID",
           keytype = "SYMBOL",
@@ -889,7 +738,7 @@ shinyServer(function(input, output, session) {
       cat(v$organism)
       #To extract the Entrez ID (for pathway analysis)
       progress$inc(0.10)
-      if (v$organism == "Homo sapiens") {
+      if (isTRUE(v$organism == "Homo sapiens")) {
         cat(file = stderr(), "This is human!!!", "\n")
         data(kegg.sets.hs)
         data(sigmet.idx.hs)
@@ -902,7 +751,7 @@ shinyServer(function(input, output, session) {
         )
         progress$inc(0.10)
       }
-      else if (v$organism == "Mus musculus") {
+      else if (isTRUE(v$organism == "Mus musculus")) {
         cat(file = stderr(), "This is mouse!!!", "\n")
         data(kegg.sets.mm)
         data(sigmet.idx.mm)
@@ -916,7 +765,7 @@ shinyServer(function(input, output, session) {
         progress$inc(0.10)
       }
       
-      else if (v$organism == "Rattus norvegicus") {
+      else if (isTRUE(v$organism == "Rattus norvegicus")) {
         cat(file = stderr(), "This is rat!!!", "\n")
         data(kegg.sets.rn)
         data(sigmet.idx.rn)
@@ -930,7 +779,7 @@ shinyServer(function(input, output, session) {
         progress$inc(0.10)
       }
       
-      else if (v$organism == "Saccharomyces cerevisiae") {
+      else if (isTRUE(v$organism == "Saccharomyces cerevisiae")) {
         cat(file = stderr(), "This is yeast!!!", "\n")
         data(kegg.sets.sc)
         data(sigmet.idx.sc)
@@ -1019,7 +868,7 @@ shinyServer(function(input, output, session) {
       )
       return(NULL)
     }
-    if (typeof(ex[1,1]) == "character" || (as.numeric(ex[3,1]) == 3)) {
+    if (typeof(ex[1,1]) == "character" || isTRUE(as.numeric(ex[3,1]) == 3)) {
       showModal(
         modalDialog(
           title = "Input file not accepted",
@@ -1036,7 +885,7 @@ shinyServer(function(input, output, session) {
     LogC <- (qx[5] > 100) ||
       (qx[6] - qx[1] > 50 && qx[2] > 0) ||
       (qx[2] > 0 && qx[2] < 1 && qx[4] > 1 && qx[4] < 2)
-    if (LogC) {
+    if (isTRUE(LogC)) {
       ex[which(ex <= 0)] <- NaN
       v$inexprs <- log2(ex)
       progress$inc(0.65, detail = "normalization")
@@ -1244,8 +1093,7 @@ shinyServer(function(input, output, session) {
           if (is.null(input$comparison) || is.null(input$pcutoff)) {
             return(NULL)
           } else {
-            indx <- grep(input$comparison, v$diffList[c(FALSE,TRUE)])
-            indx = indx*2
+            indx <- comparisonIndex()
           }
           #v$currDiffList <- v$diffList[[indx-1]]
           out <-
@@ -1274,8 +1122,7 @@ shinyServer(function(input, output, session) {
           if (is.null(input$comparison)) {
             return(NULL)
           } else {
-            indx <- grep(input$comparison, v$diffList[c(FALSE,TRUE)])
-            indx = indx*2
+            indx <- comparisonIndex()
           }
           h4(v$diffList[[indx]])
         })
@@ -1352,12 +1199,12 @@ shinyServer(function(input, output, session) {
         
         output$species2 <- renderUI({
           #helpText("Pathway analysis is not currently available for user uploaded data tables")
-          selectInput("org", "Organism: ", listOrganism(),selected = character(0))
+          selectInput("org", "Organism: ", if (has_webgestalt) WebGestaltR::listOrganism() else character(0), selected = character(0))
         })
         
         
         output$IDtype <- renderUI({
-          selectInput("IDtype", "ID Type in First Column of uploaded table: ", listIDType(), selected = "genesymbol")
+          selectInput("IDtype", "ID Type in First Column of uploaded table: ", if (has_webgestalt) WebGestaltR::listIDType() else character(0), selected = "genesymbol")
         })
         
         output$wegSubmit <- renderUI ({
@@ -1383,12 +1230,11 @@ shinyServer(function(input, output, session) {
             }
             cat("IN ENRICH RESULT")
             #if (is.null(v$currDiffList)) {return(NULL)}
-            indx <- grep(input$comparison, v$diffList[c(FALSE,TRUE)])
-            indx = indx*2
+            indx <- comparisonIndex()
             v$currDiffList <- v$diffList[[indx - 1]]
             RunWebGestaltAnalysis()
             if(length(v$enrichResult) <= 1) {return(NULL)}
-            table_path <- paste("./Project_",gsub("[.]", "_", gsub("-","_",input$comparison)),"/enrichment_results_",gsub("[.]", "_", gsub("-","_",input$comparison)),".txt", sep = "") 
+            table_path <- wg_file("enrichment_results", input$comparison, ".txt")
             dt <- read.csv(table_path, sep = "\t")
             
             dt$geneset <-
@@ -1405,7 +1251,8 @@ shinyServer(function(input, output, session) {
         output$GOSlim <- renderUI({
           if (is.null(v$currDiffList)) {return(NULL)}
           if(length(v$enrichResult) <= 1) {return(NULL)}
-          source <- paste("goslim_summary_",input$comparison,".png", sep = "")
+          n <- wg_name(input$comparison)
+          source <- www_url(paste0("Project_", n), paste0("goslim_summary_", n, ".png"))
           img(src = source, height = 696, width = 1500)
         })
         
@@ -1417,7 +1264,7 @@ shinyServer(function(input, output, session) {
         output$downloadWebgestalt <- downloadHandler(
           filename = "bart_webgestalt_results.html", 
           content = function(file) {
-            file.copy(paste("./Project_",gsub("[.]", "_", gsub("-","_",input$comparison)),"/Report_",gsub("[.]", "_", gsub("-","_",input$comparison)),".html", sep = ""), file) 
+            file.copy(wg_file("Report", input$comparison, ".html"), file)
           }
         )
         # RunWebGestaltAnalysis()
@@ -1439,19 +1286,13 @@ shinyServer(function(input, output, session) {
           on.exit(progress$close())
           progress$set(message = "Generating Volcano Plot ", value = 0)
           progress$inc(0.3)
-          indx <- grep(input$comparison, v$diffList[c(FALSE,TRUE)])
-          indx = indx*2
+          indx <- comparisonIndex()
           v$currDiffList <- v$diffList[[indx - 1]]
           tT <- v$currDiffList
           cat("NROW tT", nrow(tT), "\n")
-          color = matrix(data = "black",
-                         nrow = nrow(tT),
-                         ncol = 1)
-          for (i in 1:nrow(tT)) {
-            if (tT$adj.P.Val[i] < .05 && abs(tT$logFC[i]) > 1) {
-              color[i,] = 'red'
-            }
-          }
+          color <- ifelse(!is.na(tT$adj.P.Val) & tT$adj.P.Val < .05 &
+                            !is.na(tT$logFC) & abs(tT$logFC) > 1,
+                          "red", "black")
           text = ''
           if ("Gene.symbol" %in% colnames(tT)) {
             text = tT$Gene.symbol
@@ -1466,7 +1307,6 @@ shinyServer(function(input, output, session) {
           ), color = color)
           v$gg <- ggplotly(g) %>% layout(title = input$comparison,
                                          margin = list(t = 40))
-          htmlwidgets::saveWidget(v$gg, file = paste(input$comparison, '_volcanoplot.html', sep = ""))
           showNotification(
             "It may take an additional ten seconds to display plot",
             type = "message",
@@ -1486,9 +1326,7 @@ shinyServer(function(input, output, session) {
             paste(input$comparison, '_volcanoplot.html', sep = "")
           },
           content = function(file) {
-            cat(paste(input$comparison, "_volcanoplot.html", sep = ""))
-            source = paste(input$comparison, "_volcanoplot.html", sep = "")
-            file.copy(source, file, overwrite = T)
+            htmlwidgets::saveWidget(v$gg, file)
           }
         )
         
@@ -1523,18 +1361,18 @@ shinyServer(function(input, output, session) {
           
           data.matrix = as.matrix(data.matrix[order(rowMeans(data.matrix), decreasing =
                                                       TRUE)[1:1000], ])
-          t = t(data.matrix)
-          t = data.frame(t, "labels" = colnames(data.matrix))
-          grouping = samples
+          pcs <- prcomp(t(data.matrix))$x
+          pca_df <- data.frame(PC1 = pcs[, 1], PC2 = pcs[, 2],
+                               grouping = samples,
+                               labels = colnames(data.matrix))
           p <-
-            ggplot(prcomp(t[1:(ncol(t) - 1)])) + geom_point(aes(
+            ggplot(pca_df) + geom_point(aes(
               x = PC1,
               y = PC2,
               colour = grouping,
-              text = t$labels
+              text = labels
             ))
           v$p <- ggplotly(p) # %>%
-          htmlwidgets::saveWidget(v$p, file = paste('PCA.html', sep = ""))
           v$p
         })
         
@@ -1549,9 +1387,7 @@ shinyServer(function(input, output, session) {
             paste('PCA.html', sep = "")
           },
           content = function(file) {
-            cat(paste("PCA.html", sep = ""))
-            source = paste("PCA.html", sep = "")
-            file.copy(source, file, overwrite = T)
+            htmlwidgets::saveWidget(v$p, file)
           }
         )
         
@@ -1576,7 +1412,7 @@ shinyServer(function(input, output, session) {
           progress$inc(0.20, detail = "")
           my_palette <-
             colorRampPalette(c("green", "black", "red"))(n = 299)
-          HMfile <- paste("www/heatmap.png", sep = "")
+          HMfile <- wd("heatmap.png")
           png(HMfile,
               res = 200,
               height = 1200,
@@ -1599,7 +1435,7 @@ shinyServer(function(input, output, session) {
           dev.off()
           v$clust_done <- TRUE
           cat("Cluster DONE\n")
-          source <- paste("heatmap.png", sep = "")
+          source <- www_url("heatmap.png")
           img(src = source,
               height = 900,
               width = 900)
@@ -1617,7 +1453,7 @@ shinyServer(function(input, output, session) {
             paste('Heatmap.png', sep = '')
           },
           content = function(file) {
-            source = paste("www/heatmap.png", sep = "")
+            source = wd("heatmap.png")
             file.copy(source, file, overwrite = T)
           }
         )
@@ -1904,8 +1740,7 @@ shinyServer(function(input, output, session) {
         my_palette <- colorRampPalette(c("blue", "black", "red"))(n = 299)
         # my_palette<- colorRampPalette(brewer.pal(9, 'YlOrRd'))(299)
         
-        HMfile <-
-          paste("www/", input$geoID, "_heatmap.png", sep = "")
+        HMfile <- wd(paste0(input$geoID, "_heatmap.png"))
         png(HMfile,
             res = 200,
             height = 1200,
@@ -1929,7 +1764,7 @@ shinyServer(function(input, output, session) {
         dev.off()
         cat("Cluster DONE\n")
         v$clust_done <- TRUE
-        source <- paste(input$geoID, "_heatmap.png", sep = "")
+        source <- www_url(paste0(input$geoID, "_heatmap.png"))
         img(src = source,
             height = 900,
             width = 900)
@@ -1947,7 +1782,7 @@ shinyServer(function(input, output, session) {
           paste(input$geoID, '_Heatmap.png', sep = '')
         },
         content = function(file) {
-          source = paste("www/", input$geoID, "_heatmap.png", sep = "")
+          source = wd(paste0(input$geoID, "_heatmap.png"))
           file.copy(source, file, overwrite = T)
         }
       )
@@ -1961,19 +1796,18 @@ shinyServer(function(input, output, session) {
         data <- as.matrix(exprs)
         data.matrix = as.matrix(data[order(rowMeans(data), decreasing =
                                              TRUE)[1:1000], ])
-        t = t(data.matrix)
-        t = data.frame(t, 'labels' = rownames(t))
-        show(head(data.matrix))
-        grouping = v$samples
+        pcs <- prcomp(t(data.matrix))$x
+        pca_df <- data.frame(PC1 = pcs[, 1], PC2 = pcs[, 2],
+                             grouping = v$samples,
+                             labels = colnames(data.matrix))
         p <-
-          ggplot(prcomp(t[1:(ncol(t) - 1)])) + geom_point(aes(
+          ggplot(pca_df) + geom_point(aes(
             x = PC1,
             y = PC2,
             colour = grouping,
-            text = t$labels
+            text = labels
           ))
         v$p <- ggplotly(p)
-        htmlwidgets::saveWidget(v$p, file = paste('PCA.html', sep = ""))
         v$p
       })
       
@@ -1988,9 +1822,7 @@ shinyServer(function(input, output, session) {
           paste('PCA.html', sep = "")
         },
         content = function(file) {
-          cat(paste("PCA.html", sep = ""))
-          source = paste("PCA.html", sep = "")
-          file.copy(source, file, overwrite = T)
+          htmlwidgets::saveWidget(v$p, file)
         }
       )
       
@@ -2039,7 +1871,7 @@ shinyServer(function(input, output, session) {
       # })
       
       if (!is.null(v$pdata)) {
-        if (input$useCEL ==  "CEL" && v$useMatrix == TRUE) {
+        if (identical(input$useCEL, "CEL") && isTRUE(v$useMatrix)) {
           cat("CEL file analysis failed, using GSE expression table instead")
           s = showNotification(
             "CEL file analysis failed, used GSE expression table instead",
@@ -2069,8 +1901,7 @@ shinyServer(function(input, output, session) {
             is.null(input$pcutoff) || input$pcutoff <= 0) {
           return(NULL)
         } else {
-          indx <- grep(input$comparison, v$diffList[c(FALSE,TRUE)])
-          indx = indx*2
+          indx <- comparisonIndex()
           #indx <-
           #  (which(
           #    sapply(
@@ -2109,8 +1940,7 @@ shinyServer(function(input, output, session) {
         if (is.null(input$comparison)) {
           return(NULL)
         } else {
-          indx <- grep(input$comparison, v$diffList[c(FALSE,TRUE)])
-          indx = indx*2
+          indx <- comparisonIndex()
         }
         h4(v$diffList[[indx]])
       })
@@ -2204,19 +2034,13 @@ shinyServer(function(input, output, session) {
         on.exit(progress$close())
         progress$set(message = "Generating Volcano Plot ", value = 0)
         progress$inc(0.3)
-        indx <- grep(input$comparison, v$diffList[c(FALSE,TRUE)])
-        indx = indx*2
+        indx <- comparisonIndex()
         v$currDiffList <- v$diffList[[indx - 1]]
         tT = v$currDiffList
-        color = matrix(data = "black",
-                       nrow = nrow(tT),
-                       ncol = 1)
         progress$inc(0.1)
-        for (i in 1:nrow(tT)) {
-          if (tT$adj.P.Val[i] < .05 && abs(tT$logFC[i]) > 1) {
-            color[i,] = 'red'
-          }
-        }
+        color <- ifelse(!is.na(tT$adj.P.Val) & tT$adj.P.Val < .05 &
+                          !is.na(tT$logFC) & abs(tT$logFC) > 1,
+                        "red", "black")
         text = ''
         if ("Gene.symbol" %in% colnames(tT)) {
           text = tT$Gene.symbol
@@ -2233,7 +2057,6 @@ shinyServer(function(input, output, session) {
         v$gg <- ggplotly(g) %>% layout(title = input$comparison,
                                        margin = list(t = 40))
         
-        htmlwidgets::saveWidget(v$gg, file = paste(input$comparison, '_volcanoplot.html', sep = ""))
         progress$inc(0.2)
         showNotification(
           "It may take an additional ten seconds to display plot",
@@ -2255,9 +2078,7 @@ shinyServer(function(input, output, session) {
           paste(input$comparison, '_volcanoplot.html', sep = "")
         },
         content = function(file) {
-          cat(paste(input$comparison, "_volcanoplot.html", sep = ""))
-          source = paste(input$comparison, "_volcanoplot.html", sep = "")
-          file.copy(source, file, overwrite = T)
+          htmlwidgets::saveWidget(v$gg, file)
         }
       )
       
@@ -2266,8 +2087,7 @@ shinyServer(function(input, output, session) {
         if (is.null(input$comparison)) {
           return(NULL)
         }
-        indx <- grep(input$comparison, v$diffList[c(FALSE,TRUE)])
-        indx = indx*2
+        indx <- comparisonIndex()
         #indx <-
         #  (which(
         #    sapply(
@@ -2302,8 +2122,7 @@ shinyServer(function(input, output, session) {
           return(NULL)
         }
         #if (is.null(v$currDiffList)) {return(NULL)}
-        indx <- grep(input$comparison, v$diffList[c(FALSE,TRUE)])
-        indx = indx*2
+        indx <- comparisonIndex()
         #indx <-
         #  (which(
         #    sapply(
@@ -2315,8 +2134,7 @@ shinyServer(function(input, output, session) {
         v$currDiffList <- v$diffList[[indx - 1]]
         RunWebGestaltAnalysis()
         if(length(v$enrichResult) <= 1) {return(NULL)}
-        table_path <- paste("./Project_",gsub("[.]", "_", gsub("-","_",input$comparison)),"/enrichment_results_",gsub("[.]", "_", gsub("-","_",input$comparison)),".txt", sep = "") 
-        cat(paste("./Project_",gsub("[.]", "_", gsub("-","_",input$comparison)),"/enrichment_results_",gsub("[.]", "_", gsub("-","_",input$comparison)),".txt", "HE", sep = "") )
+        table_path <- wg_file("enrichment_results", input$comparison, ".txt")
         dt <- read.csv(table_path, sep = "\t")
         
         dt$geneset <-
@@ -2332,7 +2150,8 @@ shinyServer(function(input, output, session) {
       output$GOSlim <- renderUI({
         if (is.null(v$currDiffList)) {return(NULL)}
         if(length(v$enrichResult) <= 1) {return(NULL)}
-        source <- paste("goslim_summary_",gsub("[.]", "_", gsub("-","_",input$comparison)),".png", sep = "")
+        n <- wg_name(input$comparison)
+        source <- www_url(paste0("Project_", n), paste0("goslim_summary_", n, ".png"))
         img(src = source, height = 696, width = 1500)
       })
       
@@ -2387,7 +2206,7 @@ shinyServer(function(input, output, session) {
     output$downloadWebgestalt <- downloadHandler(
       filename = "bart_webgestalt_results.html", 
       content = function(file) {
-        file.copy(paste("./Project_",gsub("[.]", "_", gsub("-","_",input$comparison)),"/Report_",gsub("[.]", "_", gsub("-","_",input$comparison)),".html", sep = ""), file) 
+        file.copy(wg_file("Report", input$comparison, ".html"), file)
       }
     )
     
@@ -2395,6 +2214,9 @@ shinyServer(function(input, output, session) {
   output$downloadTestFile <- downloadHandler(
     filename = "GSE20986normalized_expression.txt",
     content = function(con) {
+      TestFile <- read.table("normalized_expression.txt",
+                             sep = '\t',
+                             header = T)
       write.table(
         TestFile,
         con,
@@ -2411,4 +2233,4 @@ shinyServer(function(input, output, session) {
       file.copy("./BART_Tutorial.pdf", con)
     }
   )
-})
+}
